@@ -1,0 +1,44 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(rgba16f, set = 0, binding = 0) uniform writeonly image2DArray skyImage;
+layout(set = 0, binding = 1) uniform samplerCube cloudImage;
+
+layout(push_constant) uniform SkyParams
+{
+  vec4 sun;
+  vec4 horizon;
+  vec4 zenith;
+  vec4 cloud;
+  vec4 layer;
+  vec4 extra;
+} params;
+
+vec3 faceDirection(vec2 faceUv, int face)
+{
+  vec2 p = faceUv * 2.0 - 1.0;
+  if (face == 0) return normalize(vec3(1.0, -p.y, -p.x));
+  if (face == 1) return normalize(vec3(-1.0, -p.y, p.x));
+  if (face == 2) return normalize(vec3(p.x, 1.0, p.y));
+  if (face == 3) return normalize(vec3(p.x, -1.0, -p.y));
+  if (face == 4) return normalize(vec3(p.x, -p.y, 1.0));
+  return normalize(vec3(-p.x, -p.y, -1.0));
+}
+
+void main()
+{
+  ivec3 pixel = ivec3(gl_GlobalInvocationID);
+  ivec2 size = imageSize(skyImage).xy;
+  if (pixel.x >= size.x || pixel.y >= size.y || pixel.z >= 6) return;
+
+  vec3 rayDir = faceDirection((vec2(pixel.xy) + 0.5) / vec2(size), pixel.z);
+  vec3 sunDir = normalize(params.sun.xyz);
+  float t = clamp(rayDir.y * 0.5 + 0.5, 0.0, 1.0);
+  vec3 sky = mix(params.horizon.rgb, params.zenith.rgb, t);
+  float theta = acos(clamp(dot(rayDir, sunDir), -1.0, 1.0));
+  sky += vec3(1.0, 0.83, 0.59) * params.sun.w *
+         (20.0 * exp(-theta * theta * 9000.0) + 0.35 * exp(-theta * 42.0));
+
+  vec4 clouds = textureLod(cloudImage, rayDir, 0.0);
+  imageStore(skyImage, pixel, vec4(sky * clouds.a + clouds.rgb, clouds.a));
+}
