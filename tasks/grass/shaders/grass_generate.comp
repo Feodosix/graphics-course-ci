@@ -1,0 +1,76 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+layout(set = 0, binding = 0) uniform sampler2D heightMap;
+layout(set = 0, binding = 1) uniform sampler2DArray materialHeight;
+
+struct GrassInstance
+{
+  vec4 positionHeight;
+  vec4 directionWidthColor;
+};
+layout(std430, set = 0, binding = 2) writeonly buffer Instances
+{
+  GrassInstance blades[];
+} instances;
+layout(std430, set = 0, binding = 3) buffer IndirectCommand
+{
+  uint indexCount;
+  uint instanceCount;
+  uint firstIndex;
+  int vertexOffset;
+  uint firstInstance;
+} command;
+
+layout(push_constant) uniform GrassParams
+{
+  mat4 projView;
+  vec4 eye;
+  vec4 wind;
+  vec4 shape;
+} params;
+
+float hash(vec2 p)
+{
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+void main()
+{
+  ivec2 localCell = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(localCell, ivec2(160))))
+    return;
+  if (all(equal(localCell, ivec2(0))))
+    command.indexCount = 24u;
+
+  ivec2 cell = ivec2(floor(params.eye.xz)) + localCell - ivec2(80);
+  vec2 seed = vec2(cell);
+  vec2 worldXZ = seed + vec2(hash(seed + 1.0), hash(seed + 2.0));
+  vec2 uv = worldXZ / 128.0 + 0.5;
+  if (any(lessThanEqual(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0))))
+    return;
+
+  float height = textureLod(heightMap, uv, 0.0).r;
+  float biome = smoothstep(0.20, 0.29, height) * (1.0 - smoothstep(0.37, 0.48, height));
+  float mask = textureLod(materialHeight, vec3(uv * 24.0, 1.0), 0.0).r;
+  float distanceToCamera = length(worldXZ - params.eye.xz);
+  float fade = 1.0 - smoothstep(params.shape.z * 0.72, params.shape.z, distanceToCamera);
+  float probability = params.shape.x * biome * mix(0.25, 1.0, mask) * fade;
+  if (hash(seed + 3.0) > probability)
+    return;
+
+  float bladeHeight = params.shape.y * mix(0.7, 1.3, hash(seed + 4.0));
+  vec3 position = vec3(worldXZ.x, max(height - 0.18, 0.0) * params.eye.w, worldXZ.y);
+  vec4 clip = params.projView * vec4(position + vec3(0.0, bladeHeight * 0.5, 0.0), 1.0);
+  if (clip.w <= 0.0 || any(greaterThan(abs(clip.xy), vec2(clip.w * 1.08))) ||
+      clip.z < -0.08 * clip.w || clip.z > 1.08 * clip.w)
+    return;
+
+  uint slot = atomicAdd(command.instanceCount, 1u);
+  float angle = hash(seed + 5.0) * 6.2831853;
+  float width = mix(0.06, 0.14, hash(seed + 6.0));
+  float color = hash(seed + 7.0);
+  instances.blades[slot].positionHeight = vec4(position, bladeHeight);
+  instances.blades[slot].directionWidthColor = vec4(width, cos(angle), sin(angle), color);
+}

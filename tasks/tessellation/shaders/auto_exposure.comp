@@ -1,0 +1,49 @@
+#version 450
+
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) readonly buffer Extrema
+{
+  uint minLog;
+  uint maxLog;
+} extrema;
+layout(set = 0, binding = 1, std430) readonly buffer Histogram
+{
+  uint bins[128];
+} histogram;
+layout(set = 0, binding = 2, std430) buffer Exposure
+{
+  float value;
+} exposure;
+
+layout(push_constant) uniform Params
+{
+  vec4 timing;
+} params;
+
+void main()
+{
+  uint total = 0u;
+  for (uint i = 0u; i < 128u; ++i)
+    total += histogram.bins[i];
+  if (total == 0u)
+    return;
+
+  uint seen = 0u;
+  uint median = 0u;
+  for (uint i = 0u; i < 128u; ++i)
+  {
+    seen += histogram.bins[i];
+    if (seen >= (total + 1u) / 2u)
+    {
+      median = i;
+      break;
+    }
+  }
+
+  float low = uintBitsToFloat(extrema.minLog);
+  float high = uintBitsToFloat(extrema.maxLog);
+  float logLuminance = mix(low, high, (float(median) + 0.5) / 128.0) - 16.0;
+  float target = clamp(params.timing.y / exp2(logLuminance), 0.05, 16.0);
+  float blend = exposure.value <= 0.0 ? 1.0 : 1.0 - exp(-1.5 * params.timing.x);
+  exposure.value = mix(exposure.value, target, blend);
+}
