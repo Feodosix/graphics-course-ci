@@ -1,0 +1,124 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(rgba16f, set = 0, binding = 0) uniform writeonly image2DArray cloudImage;
+
+layout(push_constant) uniform SkyParams
+{
+  vec4 sun;
+  vec4 horizon;
+  vec4 zenith;
+  vec4 cloud;
+  vec4 layer;
+  vec4 extra;
+} params;
+
+float hash31(vec3 p)
+{
+  uvec3 q = uvec3(ivec3(p));
+  uint n = q.x * 1597334677u ^ q.y * 3812015801u ^ q.z * 958282611u;
+  n ^= n >> 16;
+  n *= 2246822519u;
+  n ^= n >> 13;
+  return float(n & 0xffffffu) / float(0xffffffu);
+}
+
+float noise3(vec3 p)
+{
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), u.x),
+        mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), u.x), u.y),
+    mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), u.x),
+        mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), u.x), u.y), u.z);
+}
+
+float fbm(vec3 p)
+{
+  float value = 0.0;
+  float amplitude = 0.5;
+  for (int i = 0; i < 4; ++i)
+  {
+    value += amplitude * noise3(p);
+    p *= 2.02;
+    amplitude *= 0.5;
+  }
+  return value / 0.9375;
+}
+
+vec3 faceDirection(vec2 faceUv, int face)
+{
+  vec2 p = faceUv * 2.0 - 1.0;
+  if (face == 0) return normalize(vec3(1.0, -p.y, -p.x));
+  if (face == 1) return normalize(vec3(-1.0, -p.y, p.x));
+  if (face == 2) return normalize(vec3(p.x, 1.0, p.y));
+  if (face == 3) return normalize(vec3(p.x, -1.0, -p.y));
+  if (face == 4) return normalize(vec3(p.x, -p.y, 1.0));
+  return normalize(vec3(-p.x, -p.y, -1.0));
+}
+
+float cloudDensity(vec3 position)
+{
+  float edge = min(
+    smoothstep(params.layer.x, params.layer.x + 25.0, position.y),
+    1.0 - smoothstep(params.layer.y - 25.0, params.layer.y, position.y));
+  vec3 p = position / max(params.cloud.z, 1.0) + vec3(params.cloud.w);
+  float shape = fbm(p);
+  float threshold = 1.0 - params.cloud.x;
+  return smoothstep(threshold - 0.08, threshold + 0.08, shape) * edge;
+}
+
+float sunlight(vec3 point, vec3 sunDir)
+{
+  if (sunDir.y <= 0.0) return 0.0;
+  int steps = clamp(int(params.layer.w), 1, 16);
+  float distanceToTop = (params.layer.y - point.y) / max(sunDir.y, 0.05);
+  float stepLength = distanceToTop / float(steps);
+  float opticalDepth = 0.0;
+  for (int i = 0; i < steps; ++i)
+    opticalDepth += cloudDensity(point + sunDir * (float(i) + 0.5) * stepLength) * stepLength;
+  return exp(-opticalDepth * params.cloud.y);
+}
+
+void main()
+{
+  ivec3 pixel = ivec3(gl_GlobalInvocationID);
+  ivec2 size = imageSize(cloudImage).xy;
+  if (pixel.x >= size.x || pixel.y >= size.y || pixel.z >= 6) return;
+
+  vec3 rayDir = faceDirection((vec2(pixel.xy) + 0.5) / vec2(size), pixel.z);
+  vec3 sunDir = normalize(params.sun.xyz);
+  float transmittance = 1.0;
+  vec3 cloudLight = vec3(0.0);
+  if (rayDir.y > 0.001)
+  {
+    float start = params.layer.x / rayDir.y;
+    float end = min(params.layer.y / rayDir.y, params.extra.x);
+    if (end > start)
+    {
+      int steps = clamp(int(params.layer.z), 1, 128);
+      float stepLength = (end - start) / float(steps);
+      for (int i = 0; i < steps; ++i)
+      {
+        vec3 point = rayDir * (start + (float(i) + 0.5) * stepLength);
+        float density = cloudDensity(point);
+        if (density > 0.001)
+        {
+          float alpha = 1.0 - exp(-density * stepLength * params.cloud.y);
+          float shadow = sunlight(point, sunDir);
+          vec3 color = mix(vec3(0.42, 0.49, 0.58), vec3(0.88, 0.83, 0.74), shadow);
+          cloudLight += transmittance * alpha * color;
+          transmittance *= 1.0 - alpha;
+          if (transmittance < 0.01) break;
+        }
+      }
+    }
+  }
+
+  float horizonFade = smoothstep(0.02, 0.08, rayDir.y);
+  cloudLight *= horizonFade;
+  transmittance = mix(1.0, transmittance, horizonFade);
+  imageStore(cloudImage, pixel, vec4(cloudLight, transmittance));
+}

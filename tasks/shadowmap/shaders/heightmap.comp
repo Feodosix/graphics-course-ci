@@ -1,0 +1,60 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(set = 0, binding = 0, r32f) uniform writeonly image2D heightMap;
+
+layout(push_constant) uniform NoiseParams
+{
+  vec4 shape; // frequency, lacunarity, gain, island radius
+  vec4 other; // octaves, seed
+} params;
+
+uint hash(ivec2 p, uint seed)
+{
+  uint n = uint(p.x) * 374761393u + uint(p.y) * 668265263u + seed * 2246822519u;
+  n = (n ^ (n >> 13)) * 1274126177u;
+  return n ^ (n >> 16);
+}
+
+float randomValue(ivec2 p)
+{
+  return float(hash(p, uint(params.other.y)) & 0xffffffu) / float(0xffffffu);
+}
+
+float valueNoise(vec2 p)
+{
+  ivec2 cell = ivec2(floor(p));
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = mix(randomValue(cell), randomValue(cell + ivec2(1, 0)), f.x);
+  float b = mix(randomValue(cell + ivec2(0, 1)),
+                randomValue(cell + ivec2(1, 1)), f.x);
+  return mix(a, b, f.y) * 2.0 - 1.0;
+}
+
+void main()
+{
+  ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+  ivec2 size = imageSize(heightMap);
+  if (any(greaterThanEqual(pixel, size)))
+    return;
+
+  vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+  vec2 p = uv * 2.0 - 1.0;
+  float frequency = params.shape.x;
+  float amplitude = 1.0;
+  float sum = 0.0;
+  float total = 0.0;
+  for (int octave = 0; octave < int(params.other.x); ++octave)
+  {
+    sum += amplitude * valueNoise(p * frequency);
+    total += amplitude;
+    frequency *= params.shape.y;
+    amplitude *= params.shape.z;
+  }
+  float noiseValue = 0.5 + 0.5 * sum / max(total, 0.0001);
+  float island = 1.0 - smoothstep(params.shape.w - 0.2,
+                                 params.shape.w + 0.2, length(p));
+  float height = clamp(noiseValue * island, 0.0, 1.0);
+  imageStore(heightMap, pixel, vec4(height, 0.0, 0.0, 1.0));
+}

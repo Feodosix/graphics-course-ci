@@ -1,0 +1,27 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(set = 0, binding = 0) uniform sampler2D hdrImage;
+layout(set = 0, binding = 1, std430) readonly buffer Extrema
+{
+  uint minLog;
+  uint maxLog;
+} extrema;
+layout(set = 0, binding = 2, std430) buffer Histogram
+{
+  uint bins[128];
+} histogram;
+
+void main()
+{
+  ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(pixel, textureSize(hdrImage, 0))))
+    return;
+  vec3 rgb = texelFetch(hdrImage, pixel, 0).rgb;
+  float luminance = max(dot(rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0001);
+  float low = uintBitsToFloat(extrema.minLog);
+  float high = uintBitsToFloat(extrema.maxLog);
+  float t = (log2(luminance) + 16.0 - low) / max(high - low, 0.0001);
+  uint bin = min(uint(clamp(t, 0.0, 1.0) * 128.0), 127u);
+  atomicAdd(histogram.bins[bin], 1u);
+}
