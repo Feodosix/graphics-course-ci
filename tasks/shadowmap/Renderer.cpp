@@ -65,8 +65,8 @@ void Renderer::debugInput(const Keyboard& kb)
 {
   if (kb[KeyboardKey::kB] != ButtonState::Falling)
     return;
-  const int result =
-    std::system("cd " GRAPHICS_COURSE_ROOT "/build && cmake --build . --target shadowmap_task_shaders");
+  const int result = std::system("cd " GRAPHICS_COURSE_ROOT
+                                 "/build && cmake --build . --target shadowmap_task_shaders");
   if (result == 0)
   {
     ETNA_CHECK_VK_RESULT(etna::get_context().getDevice().waitIdle());

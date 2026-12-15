@@ -355,8 +355,10 @@ void WorldRenderer::loadShaders()
   etna::create_program(
     "tonemapping_histogram", {SHADOWMAP_TASK_SHADERS_ROOT "luminance_histogram.comp.spv"});
   etna::create_program(
-    "tonemapping_histogram_shared", {SHADOWMAP_TASK_SHADERS_ROOT "luminance_histogram_shared.comp.spv"});
-  etna::create_program("tonemapping_exposure", {SHADOWMAP_TASK_SHADERS_ROOT "auto_exposure.comp.spv"});
+    "tonemapping_histogram_shared",
+    {SHADOWMAP_TASK_SHADERS_ROOT "luminance_histogram_shared.comp.spv"});
+  etna::create_program(
+    "tonemapping_exposure", {SHADOWMAP_TASK_SHADERS_ROOT "auto_exposure.comp.spv"});
   etna::create_program(
     "tonemapping_post",
     {
