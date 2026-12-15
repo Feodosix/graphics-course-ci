@@ -1,0 +1,38 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(set = 0, binding = 0) uniform sampler2D hdrImage;
+layout(set = 0, binding = 1, std430) buffer Extrema
+{
+  uint minLog;
+  uint maxLog;
+} extrema;
+
+shared uint groupMin;
+shared uint groupMax;
+
+void main()
+{
+  if (gl_LocalInvocationIndex == 0)
+  {
+    groupMin = 0xffffffffu;
+    groupMax = 0u;
+  }
+  barrier();
+
+  ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+  if (all(lessThan(pixel, textureSize(hdrImage, 0))))
+  {
+    vec3 rgb = texelFetch(hdrImage, pixel, 0).rgb;
+    float luminance = max(dot(rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0001);
+    uint encoded = floatBitsToUint(clamp(log2(luminance) + 16.0, 0.0, 32.0));
+    atomicMin(groupMin, encoded);
+    atomicMax(groupMax, encoded);
+  }
+  barrier();
+  if (gl_LocalInvocationIndex == 0)
+  {
+    atomicMin(extrema.minLog, groupMin);
+    atomicMax(extrema.maxLog, groupMax);
+  }
+}
